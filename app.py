@@ -120,7 +120,7 @@ st.markdown(
         border-radius: 10px;
     }
 
-    /* 讓 OpenStreetMap 地圖自動轉為深色夜間模式，同時保持 100% 穩定載入 */
+    /* 讓 OpenStreetMap 地圖自動轉為深色夜間模式 */
     iframe[title="streamlit_folium.st_folium"] {
         filter: invert(90%) hue-rotate(180deg) brightness(95%) contrast(90%);
         border-radius: 12px;
@@ -510,9 +510,43 @@ with left:
 
 with right:
     st.subheader("📍 地圖標點發起新團")
-    st.caption("步驟 1：直接點擊下方地圖選擇集合地點，插上圖釘。")
+    st.caption("步驟 1：點擊地圖選擇集合點，或直接使用你目前的 GPS 位置。")
 
-    # 恢復穩定的 OpenStreetMap 圖磚，並直接放在 right 欄位中避免容器寬度塌陷
+    # ==========================================
+    # 新增：一鍵使用目前定位按鈕與回到目前位置按鈕
+    # ==========================================
+    has_origin = origin_lat is not None and origin_lng is not None
+    btn_col1, btn_col2 = st.columns(2)
+    with btn_col1:
+        if st.button(
+            "🎯 設目前位置為集合點",
+            disabled=not has_origin,
+            use_container_width=True,
+            help="需先在左側邊欄取得定位",
+        ):
+            st.session_state.pick_lat = round(float(origin_lat), 7)
+            st.session_state.pick_lng = round(float(origin_lng), 7)
+            st.session_state.picked = True
+            st.session_state.map_center = [float(origin_lat), float(origin_lng)]
+            st.session_state.map_zoom = 17
+            st.session_state.map_key_id += 1
+            st.rerun()
+
+    with btn_col2:
+        if st.button(
+            "🧭 地圖移至我的位置",
+            disabled=not has_origin,
+            use_container_width=True,
+            help="將地圖中心對準你目前所在位置",
+        ):
+            st.session_state.map_center = [float(origin_lat), float(origin_lng)]
+            st.session_state.map_zoom = 17
+            st.session_state.map_key_id += 1
+            st.rerun()
+
+    if not has_origin:
+        st.caption("💡 提示：在左側邊欄按下定位按鈕後，即可在地圖上看到你的藍點並一鍵設為集合點。")
+
     map_obj = folium.Map(
         location=st.session_state.map_center,
         zoom_start=st.session_state.map_zoom,
@@ -520,6 +554,20 @@ with right:
         control_scale=True,
     )
 
+    # 在地圖上標示「我的目前位置」（藍色雷達光圈）
+    if has_origin:
+        folium.CircleMarker(
+            location=[float(origin_lat), float(origin_lng)],
+            radius=9,
+            color="#2563EB",
+            fill=True,
+            fill_color="#3B82F6",
+            fill_opacity=0.85,
+            tooltip="我的目前位置",
+            popup="你目前在這裡",
+        ).add_to(map_obj)
+
+    # 在地圖上標示「已選取的集合地點」（圖釘）
     if st.session_state.picked:
         selected = [
             float(st.session_state.pick_lat),
@@ -577,10 +625,10 @@ with right:
 
     if st.session_state.picked:
         st.success(
-            f"📌 已鎖定座標：`{st.session_state.pick_lat:.5f}, {st.session_state.pick_lng:.5f}`"
+            f"📌 已鎖定集合座標：`{st.session_state.pick_lat:.5f}, {st.session_state.pick_lng:.5f}`"
         )
     else:
-        st.warning("尚未選取集合地點，請點擊上方地圖。")
+        st.warning("尚未選取集合地點，請點擊上方地圖或使用目前位置。")
 
     with st.container(border=True):
         st.caption("步驟 2：填寫揪團資訊並發布")
