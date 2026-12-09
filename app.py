@@ -19,7 +19,7 @@ st.set_page_config(
 )
 
 # ==========================================
-# 深色系客製化 CSS 樣式注入
+# 深色系客製化 CSS 樣式注入（含地圖夜間濾鏡）
 # ==========================================
 st.markdown(
     """
@@ -38,7 +38,7 @@ st.markdown(
 
     /* 標題漸層效果 */
     .main-title {
-        font-size: 2.6rem;
+        font-size: 2.5rem;
         font-weight: 800;
         background: linear-gradient(90deg, #A78BFA 0%, #38BDF8 100%);
         -webkit-background-clip: text;
@@ -58,7 +58,7 @@ st.markdown(
         border: 1px solid #2A3441 !important;
         border-radius: 12px;
         padding: 0.5rem;
-        transition: border-color 0.2s ease, transform 0.2s ease;
+        transition: border-color 0.2s ease;
     }
     [data-testid="stVerticalBlockBorderWrapper"]:hover {
         border-color: #7C3AED !important;
@@ -118,6 +118,13 @@ st.markdown(
         border: 1px solid #262F3D;
         padding: 12px 16px;
         border-radius: 10px;
+    }
+
+    /* 讓 OpenStreetMap 地圖自動轉為深色夜間模式，同時保持 100% 穩定載入 */
+    iframe[title="streamlit_folium.st_folium"] {
+        filter: invert(90%) hue-rotate(180deg) brightness(95%) contrast(90%);
+        border-radius: 12px;
+        border: 1px solid #2A3441;
     }
     </style>
     """,
@@ -381,7 +388,7 @@ m1.metric("📡 雷達範圍內揪團", f"{len(shown)} 團")
 m2.metric("🔥 尚可報名名額", f"{open_count} 團")
 m3.metric("📍 距離你最近", nearest_str)
 
-st.write("")  # 增加留白
+st.write("")
 
 # ==========================================
 # 主內容區：雙欄排版 (左側清單 / 右側地圖開團)
@@ -397,7 +404,6 @@ with left:
     for item in shown:
         full_flag = is_full(item)
         with st.container(border=True):
-            # 卡片頂部：標籤 + 狀態
             status_html = (
                 '<span class="status-full">已額滿</span>'
                 if full_flag
@@ -408,10 +414,8 @@ with left:
                 unsafe_allow_html=True,
             )
 
-            # 活動標題
             st.markdown(f"#### {item.get('title', '未命名揪團')}")
 
-            # 卡片中段：左右分欄（左：時間地點 / 右：距離與人數）
             info_col, stat_col = st.columns([1.6, 1])
             with info_col:
                 st.markdown(f"🕒 **時間**：`{item.get('date', '')}` `{item.get('time', '')}`")
@@ -444,7 +448,6 @@ with left:
                     )
                 st.link_button("🗺️ 開啟導航", maps_url, use_container_width=True)
 
-            # 卡片底部：橫向緊湊報名表單
             if not full_flag:
                 with st.form(f"join_{item.get('id')}", border=False):
                     f_col1, f_col2 = st.columns([2.2, 1])
@@ -507,81 +510,79 @@ with left:
 
 with right:
     st.subheader("📍 地圖標點發起新團")
+    st.caption("步驟 1：直接點擊下方地圖選擇集合地點，插上圖釘。")
+
+    # 恢復穩定的 OpenStreetMap 圖磚，並直接放在 right 欄位中避免容器寬度塌陷
+    map_obj = folium.Map(
+        location=st.session_state.map_center,
+        zoom_start=st.session_state.map_zoom,
+        tiles="OpenStreetMap",
+        control_scale=True,
+    )
+
+    if st.session_state.picked:
+        selected = [
+            float(st.session_state.pick_lat),
+            float(st.session_state.pick_lng),
+        ]
+        folium.Marker(
+            selected,
+            tooltip="集合地點",
+            popup="活動集合座標",
+            icon=folium.Icon(color="red", icon="map-marker"),
+        ).add_to(map_obj)
+
+    map_key = f"place_picker_{st.session_state.map_key_id}"
+    result = st_folium(
+        map_obj,
+        height=340,
+        use_container_width=True,
+        key=map_key,
+        returned_objects=["last_clicked", "bounds", "zoom"],
+    )
+
+    if result:
+        bounds = result.get("bounds") or {}
+        southwest = bounds.get("_southWest")
+        northeast = bounds.get("_northEast")
+        if southwest and northeast:
+            try:
+                st.session_state.map_center = [
+                    (float(southwest["lat"]) + float(northeast["lat"])) / 2,
+                    (float(southwest["lng"]) + float(northeast["lng"])) / 2,
+                ]
+            except (KeyError, TypeError, ValueError):
+                pass
+
+        zoom = result.get("zoom")
+        if isinstance(zoom, (int, float)):
+            st.session_state.map_zoom = int(zoom)
+
+        click = result.get("last_clicked")
+        if (
+            click
+            and click.get("lat") is not None
+            and click.get("lng") is not None
+        ):
+            new_click = (
+                round(float(click["lat"]), 7),
+                round(float(click["lng"]), 7),
+            )
+            if new_click != st.session_state.handled_click:
+                st.session_state.handled_click = new_click
+                st.session_state.pick_lat = new_click[0]
+                st.session_state.pick_lng = new_click[1]
+                st.session_state.picked = True
+                st.rerun()
+
+    if st.session_state.picked:
+        st.success(
+            f"📌 已鎖定座標：`{st.session_state.pick_lat:.5f}, {st.session_state.pick_lng:.5f}`"
+        )
+    else:
+        st.warning("尚未選取集合地點，請點擊上方地圖。")
 
     with st.container(border=True):
-        st.caption("步驟 1：在下方深色地圖點擊集合地點，插上紫色圖釘。")
-
-        # 使用 CartoDB dark_matter 深色地圖圖磚
-        map_obj = folium.Map(
-            location=st.session_state.map_center,
-            zoom_start=st.session_state.map_zoom,
-            tiles="CartoDB dark_matter",
-            control_scale=True,
-        )
-
-        if st.session_state.picked:
-            selected = [
-                float(st.session_state.pick_lat),
-                float(st.session_state.pick_lng),
-            ]
-            folium.Marker(
-                selected,
-                tooltip="集合地點",
-                popup="活動集合座標",
-                icon=folium.Icon(color="purple", icon="star"),
-            ).add_to(map_obj)
-
-        map_key = f"place_picker_{st.session_state.map_key_id}"
-        result = st_folium(
-            map_obj,
-            height=300,
-            width=None,
-            key=map_key,
-            returned_objects=["last_clicked", "bounds", "zoom"],
-        )
-
-        if result:
-            bounds = result.get("bounds") or {}
-            southwest = bounds.get("_southWest")
-            northeast = bounds.get("_northEast")
-            if southwest and northeast:
-                try:
-                    st.session_state.map_center = [
-                        (float(southwest["lat"]) + float(northeast["lat"])) / 2,
-                        (float(southwest["lng"]) + float(northeast["lng"])) / 2,
-                    ]
-                except (KeyError, TypeError, ValueError):
-                    pass
-
-            zoom = result.get("zoom")
-            if isinstance(zoom, (int, float)):
-                st.session_state.map_zoom = int(zoom)
-
-            click = result.get("last_clicked")
-            if (
-                click
-                and click.get("lat") is not None
-                and click.get("lng") is not None
-            ):
-                new_click = (
-                    round(float(click["lat"]), 7),
-                    round(float(click["lng"]), 7),
-                )
-                if new_click != st.session_state.handled_click:
-                    st.session_state.handled_click = new_click
-                    st.session_state.pick_lat = new_click[0]
-                    st.session_state.pick_lng = new_click[1]
-                    st.session_state.picked = True
-                    st.rerun()
-
-        if st.session_state.picked:
-            st.success(
-                f"📌 已鎖定座標：`{st.session_state.pick_lat:.5f}, {st.session_state.pick_lng:.5f}`"
-            )
-        else:
-            st.warning("尚未選取集合地點，請點擊上方地圖。")
-
-        st.divider()
         st.caption("步驟 2：填寫揪團資訊並發布")
 
         with st.form("create_event", border=False):
@@ -694,6 +695,6 @@ with right:
 
 st.divider()
 st.caption(
-    "🌙 靜宜夜行者 PU Night Club ｜ 地圖圖資 © CartoDB & OpenStreetMap contributors。"
+    "🌙 靜宜夜行者 PU Night Club ｜ 地圖圖資 © OpenStreetMap contributors。"
     "直線距離採 Haversine 球面公式估算；個人即時定位僅用於瀏覽器端距離計算，不會上傳至資料庫。"
 )
