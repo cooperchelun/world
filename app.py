@@ -1,5 +1,6 @@
-"""校園揪團 GO！｜靜宜大學校園揪團平台"""
+"""校園揪團 GO！｜靜宜大學校園揪團平台（車票風格版）"""
 from datetime import date, time
+from html import escape
 import math
 import os
 from urllib.parse import quote_plus
@@ -11,22 +12,79 @@ from streamlit_folium import st_folium
 from streamlit_geolocation import streamlit_geolocation
 
 
-st.set_page_config(
-    page_title="校園揪團 GO！",
-    page_icon="🎓",
-    layout="wide",
-)
+st.set_page_config(page_title="校園揪團 GO！", page_icon="🎫", layout="wide")
+
+# ───────────── 視覺主題：校園車票 ─────────────
+# 紙藍底、墨藍字、票黃重點；活動以「車票」呈現，左側票根顯示日期。
+STYLE = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+:root{
+  --paper:#EAF0F6; --card:#FFFFFF; --ink:#14213D; --soft:#5C6B85;
+  --ticket:#FFC83D; --ok:#1F8A70; --full:#D1495B; --line:#C9D5E4;
+}
+html, body, [class*="css"], .stApp{font-family:'Noto Sans TC',sans-serif;}
+.stApp{background:var(--paper); color:var(--ink);}
+header[data-testid="stHeader"]{background:transparent;}
+.block-container{padding-top:1.6rem; max-width:1280px;}
+h1,h2,h3{color:var(--ink); letter-spacing:.02em;}
+h2{font-weight:900 !important; font-size:1.5rem !important;
+   border-left:8px solid var(--ticket); padding-left:.6rem;}
+section[data-testid="stSidebar"]{background:var(--ink);}
+section[data-testid="stSidebar"] *{color:#EAF0F6 !important;}
+section[data-testid="stSidebar"] h2{border-left-color:var(--ticket);}
+section[data-testid="stSidebar"] input{color:var(--ink) !important;}
+
+/* 站牌式標題 */
+.hero{background:var(--ink); color:#fff; border-radius:6px; padding:1.4rem 1.8rem;
+  border-bottom:10px solid var(--ticket); margin-bottom:1rem;}
+.hero .t{font-size:2.4rem; font-weight:900; line-height:1.15;}
+.hero .t b{background:var(--ticket); color:var(--ink); padding:0 .5rem;
+  border-radius:4px; margin-left:.4rem;}
+.hero .s{margin-top:.5rem; color:#B9C6DB; font-size:1rem;}
+
+/* 車票卡片 */
+div[data-testid="stVerticalBlockBorderWrapper"]{
+  background:var(--card); border:2px solid var(--ink) !important;
+  border-radius:4px !important; box-shadow:5px 5px 0 var(--ink);
+  margin-bottom:.9rem;}
+.ticket{display:flex; gap:1rem; align-items:stretch;}
+.stub{flex:0 0 78px; background:var(--ticket); color:var(--ink); text-align:center;
+  border-right:2px dashed var(--ink); padding:.5rem .2rem; border-radius:2px;}
+.stub .m{font-size:.85rem; font-weight:700;}
+.stub .d{font-size:2.1rem; font-weight:900; line-height:1.1;}
+.stub .h{font-size:.85rem; font-weight:500;}
+.body .ttl{font-size:1.3rem; font-weight:900;}
+.body .cat{display:inline-block; font-size:.8rem; font-weight:700; color:#fff;
+  background:var(--ink); padding:.05rem .55rem; border-radius:99px; margin-bottom:.25rem;}
+.body .row{color:var(--soft); font-size:.95rem; margin-top:.15rem;}
+.chips{margin-top:.5rem; display:flex; gap:.5rem; flex-wrap:wrap;}
+.chip{font-size:.85rem; font-weight:700; padding:.15rem .65rem; border-radius:4px;
+  border:2px solid var(--ink); background:#fff;}
+.chip.ok{background:var(--ok); color:#fff; border-color:var(--ok);}
+.chip.full{background:var(--full); color:#fff; border-color:var(--full);}
+
+/* 按鈕與表單 */
+.stButton>button, .stFormSubmitButton>button, .stLinkButton>a{
+  border:2px solid var(--ink) !important; border-radius:4px !important;
+  background:#fff; color:var(--ink) !important; font-weight:700;
+  box-shadow:3px 3px 0 var(--ink);}
+.stFormSubmitButton>button[kind="primary"], .stFormSubmitButton>button[data-testid="stBaseButton-primaryFormSubmit"]{
+  background:var(--ticket) !important;}
+.stButton>button:hover, .stFormSubmitButton>button:hover, .stLinkButton>a:hover{
+  background:var(--ticket) !important;}
+div[data-testid="stForm"]{background:#fff; border:2px solid var(--ink);
+  border-radius:4px; box-shadow:5px 5px 0 var(--ink);}
+iframe{border:2px solid var(--ink); border-radius:4px;}
+</style>
+"""
+st.markdown(STYLE, unsafe_allow_html=True)
 
 # 靜宜大學官方 GPS 位置，作為地圖初始中心。
 # 這是校園附近的預設中心，不代表思高學苑門口的精確座標；
 # 建立活動時仍必須由主揪實際點擊地圖選點。
 MAP_START = [24.2257, 120.5772]
-CATEGORIES = [
-    "校園讀書會",
-    "專題討論",
-    "運動約戰",
-    "共乘／拼車",
-]
+CATEGORIES = ["校園讀書會", "專題討論", "運動約戰", "共乘／拼車"]
 
 # 未設定 GAS 時使用空的本機示範資料，避免把假資料誤認為雲端資料。
 DEMO = []
@@ -66,9 +124,7 @@ for key, value in {
 
 def request_api(endpoint, token, payload):
     response = requests.post(
-        endpoint,
-        json={**payload, "token": token},
-        timeout=20,
+        endpoint, json={**payload, "token": token}, timeout=20
     )
     response.raise_for_status()
     try:
@@ -88,11 +144,9 @@ def gas_post(payload):
 
 @st.cache_data(ttl=20)
 def fetch_events(endpoint, token):
-    return request_api(
-        endpoint,
-        token,
-        {"action": "listEvents"},
-    ).get("events", [])
+    return request_api(endpoint, token, {"action": "listEvents"}).get(
+        "events", []
+    )
 
 
 def get_events():
@@ -129,9 +183,47 @@ def is_full(item):
         return False
 
 
-st.title("🎓 校園揪團 GO！")
-st.caption(
-    "靜宜大學校園揪團平台｜讀書、專題、運動、共乘，找夥伴一起完成！"
+def stub_parts(item):
+    """把日期拆成票根上的 月份／日／時間。"""
+    raw = str(item.get("date", ""))
+    parts = raw.split("-")
+    if len(parts) == 3 and parts[1].isdigit() and parts[2][:2].isdigit():
+        return f"{int(parts[1])} 月", parts[2][:2], str(item.get("time", ""))
+    return "", "—", str(item.get("time", ""))
+
+
+def ticket_html(item, dist):
+    month, day, hour = stub_parts(item)
+    full = is_full(item)
+    status = (
+        '<span class="chip full">已額滿</span>'
+        if full
+        else '<span class="chip ok">尚有名額</span>'
+    )
+    dist_text = f"{dist:.2f} 公里" if dist is not None else "尚未定位"
+    return f"""
+<div class="ticket">
+  <div class="stub"><div class="m">{escape(month)}</div>
+    <div class="d">{escape(day)}</div><div class="h">{escape(hour)}</div></div>
+  <div class="body">
+    <span class="cat">{escape(str(item.get('category', '')))}</span>
+    <div class="ttl">{escape(str(item.get('title', '未命名活動')))}</div>
+    <div class="row">📍 {escape(str(item.get('place', '')))}｜{escape(str(item.get('address', '')))}</div>
+    <div class="row">主揪 {escape(str(item.get('host', '')))}</div>
+    <div class="chips">{status}
+      <span class="chip">名額 {escape(str(item.get('joined', 0)))} / {escape(str(item.get('capacity', 0)))}</span>
+      <span class="chip">直線 {dist_text}</span></div>
+  </div>
+</div>"""
+
+
+st.markdown(
+    """
+<div class="hero">
+  <div class="t">校園揪團<b>GO！</b></div>
+  <div class="s">靜宜大學校園揪團平台｜讀書、專題、運動、共乘，找夥伴一起完成</div>
+</div>""",
+    unsafe_allow_html=True,
 )
 if URL and TOKEN:
     st.success("已連接 Google 試算表雲端資料")
@@ -147,10 +239,7 @@ show_flash_message()
 
 with st.sidebar:
     st.header("📍 我的出發位置")
-    mode = st.radio(
-        "選擇出發位置",
-        ["瀏覽器目前位置", "手動輸入座標"],
-    )
+    mode = st.radio("選擇出發位置", ["瀏覽器目前位置", "手動輸入座標"])
     origin_lat = origin_lng = None
 
     if mode == "瀏覽器目前位置":
@@ -172,26 +261,17 @@ with st.sidebar:
             st.caption("按定位按鈕並允許瀏覽器存取位置，也可以改用手動輸入。")
     else:
         origin_lat = st.number_input(
-            "緯度",
-            min_value=-90.0,
-            max_value=90.0,
-            value=float(MAP_START[0]),
-            format="%.6f",
+            "緯度", min_value=-90.0, max_value=90.0,
+            value=float(MAP_START[0]), format="%.6f",
         )
         origin_lng = st.number_input(
-            "經度",
-            min_value=-180.0,
-            max_value=180.0,
-            value=float(MAP_START[1]),
-            format="%.6f",
+            "經度", min_value=-180.0, max_value=180.0,
+            value=float(MAP_START[1]), format="%.6f",
         )
 
     st.divider()
     st.header("🔎 活動篩選")
-    category_filter = st.selectbox(
-        "活動類別",
-        ["全部"] + CATEGORIES,
-    )
+    category_filter = st.selectbox("活動類別", ["全部"] + CATEGORIES)
     keyword = st.text_input(
         "活動名稱／地標關鍵字",
         placeholder="例如：圖書館、讀書會、體育館",
@@ -219,16 +299,12 @@ with left:
         lat, lng = item.get("lat"), item.get("lng")
         try:
             if (
-                origin_lat is not None
-                and origin_lng is not None
-                and lat is not None
-                and lng is not None
+                origin_lat is not None and origin_lng is not None
+                and lat is not None and lng is not None
             ):
                 item["distance"] = distance_km(
-                    float(origin_lat),
-                    float(origin_lng),
-                    float(lat),
-                    float(lng),
+                    float(origin_lat), float(origin_lng),
+                    float(lat), float(lng),
                 )
             else:
                 item["distance"] = None
@@ -268,36 +344,14 @@ with left:
 
     for item in shown:
         with st.container(border=True):
-            st.subheader(item.get("title", "未命名活動"))
-            st.write(
-                f"**{item.get('category', '')}**　｜　"
-                f"{item.get('date', '')} {item.get('time', '')}"
-            )
-            st.write(
-                f"📍 {item.get('place', '')}｜{item.get('address', '')}"
-            )
-            st.write(
-                f"主揪：{item.get('host', '')}　"
-                f"名額：{item.get('joined', 0)} / {item.get('capacity', 0)}"
-            )
-
-            if is_full(item):
-                st.error("此活動已額滿")
-            else:
-                st.success("尚有名額")
-
-            dist = item.get("distance")
-            st.metric(
-                "直線距離",
-                f"{dist:.2f} 公里"
-                if dist is not None
-                else "尚無座標或尚未定位",
+            st.markdown(
+                ticket_html(item, item.get("distance")),
+                unsafe_allow_html=True,
             )
 
             destination = (
                 f"{item.get('lat')},{item.get('lng')}"
-                if item.get("lat") is not None
-                and item.get("lng") is not None
+                if item.get("lat") is not None and item.get("lng") is not None
                 else item.get("address", "")
             )
             if origin_lat is not None and origin_lng is not None:
@@ -314,14 +368,8 @@ with left:
             st.link_button("開啟 Google Maps 導航", maps_url)
 
             with st.form(f"join_{item.get('id')}"):
-                name = st.text_input(
-                    "報名暱稱",
-                    key=f"name_{item.get('id')}",
-                )
-                join = st.form_submit_button(
-                    "報名",
-                    disabled=is_full(item),
-                )
+                name = st.text_input("報名暱稱", key=f"name_{item.get('id')}")
+                join = st.form_submit_button("報名", disabled=is_full(item))
 
             if join:
                 try:
@@ -339,14 +387,12 @@ with left:
                         fetch_events.clear()
                     else:
                         target = next(
-                            row
-                            for row in st.session_state.demo_events
+                            row for row in st.session_state.demo_events
                             if row["id"] == item["id"]
                         )
                         already_joined = any(
                             row["eventId"] == item["id"]
-                            and row["name"].casefold()
-                            == name.strip().casefold()
+                            and row["name"].casefold() == name.strip().casefold()
                             for row in st.session_state.demo_joins
                         )
                         if already_joined:
@@ -355,10 +401,7 @@ with left:
                             raise ValueError("活動已額滿")
                         target["joined"] += 1
                         st.session_state.demo_joins.append(
-                            {
-                                "eventId": item["id"],
-                                "name": name.strip(),
-                            }
+                            {"eventId": item["id"], "name": name.strip()}
                         )
 
                     st.session_state.success_message = "報名完成！"
@@ -377,7 +420,7 @@ with right:
     map_obj = folium.Map(
         location=st.session_state.map_center,
         zoom_start=st.session_state.map_zoom,
-        tiles="OpenStreetMap",
+        tiles="CartoDB positron",
         control_scale=True,
     )
 
@@ -390,7 +433,7 @@ with right:
             selected,
             tooltip="目前選取的活動位置",
             popup="活動地點",
-            icon=folium.Icon(color="red", icon="map-marker"),
+            icon=folium.Icon(color="darkblue", icon="map-marker"),
         ).add_to(map_obj)
 
     map_key = f"place_picker_{st.session_state.map_key_id}"
@@ -409,14 +452,8 @@ with right:
         if southwest and northeast:
             try:
                 st.session_state.map_center = [
-                    (
-                        float(southwest["lat"])
-                        + float(northeast["lat"])
-                    ) / 2,
-                    (
-                        float(southwest["lng"])
-                        + float(northeast["lng"])
-                    ) / 2,
+                    (float(southwest["lat"]) + float(northeast["lat"])) / 2,
+                    (float(southwest["lng"]) + float(northeast["lng"])) / 2,
                 ]
             except (KeyError, TypeError, ValueError):
                 pass
@@ -445,8 +482,7 @@ with right:
     if st.session_state.picked:
         st.success(
             "已選取座標："
-            f"{st.session_state.pick_lat:.6f}, "
-            f"{st.session_state.pick_lng:.6f}"
+            f"{st.session_state.pick_lat:.6f}, {st.session_state.pick_lng:.6f}"
         )
     else:
         st.warning("尚未選擇地點，請先在地圖上點擊聚會位置。")
@@ -455,14 +491,9 @@ with right:
         title = st.text_input("活動名稱")
         category = st.selectbox("活動類別", CATEGORIES)
         event_date = st.date_input(
-            "活動日期",
-            value=date.today(),
-            min_value=date.today(),
+            "活動日期", value=date.today(), min_value=date.today()
         )
-        event_time = st.time_input(
-            "活動時間",
-            value=time(18, 0),
-        )
+        event_time = st.time_input("活動時間", value=time(18, 0))
         place = st.text_input(
             "地標／校園建築名稱",
             key="place",
@@ -475,26 +506,15 @@ with right:
         )
         host = st.text_input("主揪暱稱")
         capacity = st.number_input(
-            "名額（含主揪）",
-            min_value=2,
-            max_value=30,
-            value=5,
+            "名額（含主揪）", min_value=2, max_value=30, value=5
         )
-        submit = st.form_submit_button(
-            "建立活動",
-            type="primary",
-        )
+        submit = st.form_submit_button("建立活動", type="primary")
 
     if submit:
         if not st.session_state.picked:
             st.warning("請先在地圖上點擊位置，再建立活動。")
         elif not all(
-            [
-                title.strip(),
-                place.strip(),
-                address.strip(),
-                host.strip(),
-            ]
+            [title.strip(), place.strip(), address.strip(), host.strip()]
         ):
             st.warning("請填寫活動名稱、地標、地址及主揪暱稱。")
         else:
@@ -519,21 +539,12 @@ with right:
                     gas_post(payload)
                     fetch_events.clear()
                 else:
-                    event_id = (
-                        f"D{len(st.session_state.demo_events) + 1:03}"
-                    )
+                    event_id = f"D{len(st.session_state.demo_events) + 1:03}"
                     st.session_state.demo_events.append(
-                        {
-                            **payload,
-                            "id": event_id,
-                            "joined": 1,
-                        }
+                        {**payload, "id": event_id, "joined": 1}
                     )
                     st.session_state.demo_joins.append(
-                        {
-                            "eventId": event_id,
-                            "name": host.strip(),
-                        }
+                        {"eventId": event_id, "name": host.strip()}
                     )
 
                 st.session_state.picked = False
@@ -550,7 +561,7 @@ with right:
 
 st.divider()
 st.caption(
-    "地圖資料 © OpenStreetMap contributors。"
+    "地圖資料 © OpenStreetMap contributors © CARTO。"
     "距離使用 Haversine 公式計算球面直線距離，不是開車或步行路程。"
     "活動地點座標會存入試算表；使用者目前位置不會存入試算表。"
 )
